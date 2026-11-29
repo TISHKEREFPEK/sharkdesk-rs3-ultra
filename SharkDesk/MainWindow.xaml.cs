@@ -90,6 +90,12 @@ public partial class MainWindow : Window, IComponentConnector
 
 	private bool dongleDirty;
 
+	private bool hubIsOpen;
+
+	private ButtonAssignment[]? pendingProfileButtons;
+
+	private bool HasMouseEdits => mouseDirty || lightingDirty;
+
 	private long editorRevision;
 
 	private bool darkTheme;
@@ -151,7 +157,6 @@ public partial class MainWindow : Window, IComponentConnector
 		try
 		{
 			MouseSettings mouseSettings = await device.ReadSettings();
-			if (buttonSnapshot == null || !mouseDirty) buttonSnapshot = await device.ReadButtons();
 			if (closing)
 			{
 				return;
@@ -159,20 +164,30 @@ public partial class MainWindow : Window, IComponentConnector
 			if (!sameModel && (mouseDirty || lightingDirty))
 			{
 				connected = false;
-				StatusText.Text = L("Подключена другая модель. Твои правки сохранены в редакторе; нажми «Обновить мышь», чтобы заменить их.", "A different model is connected. Editor changes were preserved; click Refresh mouse to replace them.");
+				StatusText.Text = L("Подключена другая модель. Чтобы загрузить её настройки, нажми «Считать с мыши».", "A different model is connected. Select Read from mouse to load its settings.");
 				return;
 			}
 			connected = true;
+			latestIsReceiver = device.IsReceiver;
 			maxRate = mouseSettings.MaxRate;
+			if (lastRead == null && HasMouseEdits)
+				lastRead = mouseSettings;
 			if (!busy && AutoReadPolicy.CanReplace(dirtyBefore, mouseDirty, revision, editorRevision))
 			{
+				if (buttonSnapshot == null || lastRead?.OnboardProfile != mouseSettings.OnboardProfile)
+				{
+					buttonSnapshot = await device.ReadButtons();
+					if (!AutoReadPolicy.CanReplace(dirtyBefore, mouseDirty, revision, editorRevision) || busy || closing)
+						return;
+				}
+				mouseSettings.Buttons = buttonSnapshot;
 				lastRead = mouseSettings;
 				Fill(mouseSettings);
 				mouseDirty = false;
 				DeviceSummary.Text = $"{mouseSettings.Dpi[mouseSettings.Active]:N0} DPI   /   {mouseSettings.Polling:N0} " + L("Гц", "Hz") + $"   /   LOD {LodBox.SelectedItem}";
 				if (!lightingDirty && !dongleDirty)
 				{
-					StatusText.Text = (device.Spec.Experimental ? L("Модель определена. Поддержка этой модели экспериментальная.", "Model detected. Support for this model is experimental.") : L("Подключена", "Connected"));
+					SetStatus(L("Настройки мыши прочитаны.", "Mouse settings read."));
 				}
 			}
 			bool updateLighting = !busy && AutoReadPolicy.CanReplace(lightDirtyBefore, lightingDirty, revision, editorRevision);
@@ -184,18 +199,13 @@ public partial class MainWindow : Window, IComponentConnector
 		}
 		catch (Exception ex)
 		{
-			if (lastRead == null && !mouseDirty && !busy)
-			{
-				StatusText.Text = ErrorText(ex);
-			}
+			connected = false;
+			if (!busy) ShowError(ex);
 		}
 		finally
 		{
-			if (!busy)
-			{
-				ApplyButton.IsEnabled = connected;
-				LightingApplyButton.IsEnabled = connected;
-			}
+			UpdateActionState();
+			UpdateConnection();
 		}
 	}
 
@@ -247,10 +257,7 @@ public partial class MainWindow : Window, IComponentConnector
 		}
 		finally
 		{
-			if (!busy)
-			{
-				DongleApplyButton.IsEnabled = dongleSupported;
-			}
+			UpdateActionState();
 		}
 	}
 
@@ -278,6 +285,8 @@ public partial class MainWindow : Window, IComponentConnector
 		{
 			dongleDirty = true;
 			editorRevision++;
+			DongleStatus.Text = L("Есть изменения индикаторов.", "Unsaved indicator changes.");
+			UpdateActionState();
 		}
 	}
 
@@ -287,6 +296,7 @@ public partial class MainWindow : Window, IComponentConnector
 		{
 			lightingDirty = true;
 			editorRevision++;
+			UpdateActionState();
 		}
 	}
 
@@ -350,6 +360,8 @@ public partial class MainWindow : Window, IComponentConnector
 			}
 			CloseHelp();
 		};
+		CommandBindings.Add(new CommandBinding(ApplicationCommands.Save, ApplyDevice,
+			(_, e) => e.CanExecute = ApplyButton.IsEnabled));
 		batteryTimer.Tick += async (object? _, EventArgs _) =>
 		{
 			await PollBattery();
@@ -410,6 +422,9 @@ public partial class MainWindow : Window, IComponentConnector
 			item.ToolTip = MakeTip(item2);
 		}
 		ThemeButton.Content = (darkTheme ? L("Светлая тема", "Light theme") : L("Тёмная тема", "Dark theme"));
+		UpdateDpiLanguage();
+		RefreshRs3Language();
+		ProfileSelectionChanged(ProfilesList, null);
 		Page(currentPage);
 		UpdateVersions();
 		UpdateBattery(failed: false);
@@ -441,7 +456,7 @@ public partial class MainWindow : Window, IComponentConnector
 		try
 		{
 			File.WriteAllText(System.IO.Path.Combine(AppPaths.Data, "language.txt"), english ? "en" : "ru");
-			StatusText.Text = L("Язык изменён. Настройки мыши не затронуты.", "Language changed. Mouse settings were preserved.");
+			SetStatus(L("Язык сохранён.", "Language saved."), "Positive");
 		}
 		catch (Exception ex)
 		{
@@ -567,13 +582,27 @@ public partial class MainWindow : Window, IComponentConnector
 
 	private async Task PollBattery()
 	{
-		if (!officialHandoff && Process.GetProcessesByName("ATTACK  SHARK MOUSE HUB").Any())
+		if (closing || busy)
 		{
-			StatusText.Text = L("Закрой официальный HUB для подключения SharkDesk. Одновременное управление приостановлено.", "Close the official HUB to connect SharkDesk. Simultaneous access is paused.");
 			return;
 		}
-		if (monitorPaused && officialHandoff && !Process.GetProcessesByName("ATTACK  SHARK MOUSE HUB").Any())
+		bool hubRunning = IsOfficialHubRunning();
+		if (hubRunning)
 		{
+			if (!hubIsOpen)
+			{
+				hubIsOpen = true;
+				connected = false;
+				dongleSupported = false;
+				UpdateBattery(failed: true);
+				UpdateActionState();
+				SetStatus(L("Закрой официальный HUB для подключения SharkDesk.", "Close the official HUB to connect SharkDesk."), "Caution");
+			}
+			return;
+		}
+		if (hubIsOpen || officialHandoff)
+		{
+			hubIsOpen = false;
 			monitorPaused = false;
 			officialHandoff = false;
 			nextMouseRead = (nextDongleRead = DateTimeOffset.MinValue);
@@ -615,20 +644,15 @@ public partial class MainWindow : Window, IComponentConnector
 			UpdateBattery(failed: true);
 			connected = false;
 			dongleSupported = false;
+			buttonSnapshot = null;
 			nextMouseRead = (nextDongleRead = DateTimeOffset.MinValue);
 			if (!busy)
 			{
-				Button applyButton = ApplyButton;
-				Button lightingApplyButton = LightingApplyButton;
-				bool flag = (DongleApplyButton.IsEnabled = false);
-				bool isEnabled = (lightingApplyButton.IsEnabled = flag);
-				applyButton.IsEnabled = isEnabled;
-				if (lastRead == null && !mouseDirty)
-				{
-					StatusText.Text = L("Ищу мышь автоматически. Разбуди её или проверь подключение.", "Searching for a mouse automatically. Wake it or check the connection.");
-				}
+				SetStatus(L("Разбуди мышь или проверь приёмник и кабель.", "Wake the mouse or check the receiver and cable."));
 				StatusText.ToolTip = ex2.Message;
 			}
+			UpdateConnection();
+			UpdateActionState();
 		}
 		finally
 		{
@@ -649,10 +673,36 @@ public partial class MainWindow : Window, IComponentConnector
         ChargingBolt.Visibility = !stale && battery?.Charging == true ? Visibility.Visible : Visibility.Collapsed;
         ChargingBolt.Fill = darkTheme ? Brushes.Black : Brushes.White;
         BatteryPercent.ToolTip = stale ? L("Мышь не отвечает. Разбуди её.", "Move the mouse to reconnect.") : battery?.Charging == true ? L("Заряжается", "Charging") : L("Заряд батареи", "Battery level");
-        if (latestIsReceiver.HasValue)
-            ConnectionLabel.Text = latestIsReceiver.Value ? "2.4 ГГц" : "USB";
-        ConnectionLabel.Opacity = stale ? 0.5 : 1;
+        UpdateConnection();
     }
+
+	private void UpdateConnection()
+	{
+		ConnectionDot.SetResourceReference(Shape.FillProperty, connected ? "Positive" : (hubIsOpen ? "Caution" : "Muted"));
+		ConnectionLabel.Text = hubIsOpen
+			? L("Открыт HUB", "HUB open")
+			: connected
+				? (latestIsReceiver == true ? L("2,4 ГГц", "2.4 GHz") : "USB")
+				: L("Нет связи", "Offline");
+		ConnectionLabel.ToolTip = connected
+			? L("Настройки мыши прочитаны", "Mouse settings read")
+			: L("SharkDesk подключится, когда мышь ответит.", "SharkDesk connects when the mouse responds.");
+	}
+
+	private static bool IsOfficialHubRunning()
+	{
+		var processes = Process.GetProcessesByName("ATTACK  SHARK MOUSE HUB");
+		foreach (var process in processes) process.Dispose();
+		return processes.Length != 0;
+	}
+
+	private Task<MouseDevice> ConnectForEditor(bool receiverOnly = false)
+	{
+		if (IsOfficialHubRunning())
+			throw new IOException(L("Сначала закрой официальный HUB.", "Close the official HUB first."));
+
+		return MouseDevice.Connect(receiverOnly);
+	}
 
 	private string FormatRuntime(TimeSpan time)
 	{
@@ -689,7 +739,6 @@ public partial class MainWindow : Window, IComponentConnector
 			filling = flag;
 			lightingDirty = false;
 		}
-		LightingApplyButton.IsEnabled = connected && !busy;
 		UpdateVersions();
 		FirmwareLabel.Text = L("Прошивка ", "Firmware ") + s.Firmware;
 	}
@@ -714,7 +763,7 @@ public partial class MainWindow : Window, IComponentConnector
 		await deviceGate.WaitAsync();
 		try
 		{
-			using MouseDevice d = await MouseDevice.Connect(receiverOnly: true);
+			using MouseDevice d = await ConnectForEditor(receiverOnly: true);
 			DongleSettings dongleSettings = await d.ReadDongle();
 			dongleVersion = dongleSettings.Firmware;
 			UpdateVersions();
@@ -731,7 +780,6 @@ public partial class MainWindow : Window, IComponentConnector
 		{
 			deviceGate.Release();
 			Busy(value: false);
-			DongleApplyButton.IsEnabled = dongleSupported;
 			ComboBox[] array = new ComboBox[3] { Led1Box, Led2Box, Led3Box };
 			for (int i = 0; i < array.Length; i++)
 			{
@@ -742,7 +790,7 @@ public partial class MainWindow : Window, IComponentConnector
 
 	private async void ApplyDongle(object sender, RoutedEventArgs e)
 	{
-		if (busy || !dongleSupported)
+		if (busy || !dongleSupported || !dongleDirty)
 		{
 			return;
 		}
@@ -751,7 +799,7 @@ public partial class MainWindow : Window, IComponentConnector
 		await deviceGate.WaitAsync();
 		try
 		{
-			using MouseDevice d = await MouseDevice.Connect(receiverOnly: true);
+			using MouseDevice d = await ConnectForEditor(receiverOnly: true);
 			await d.ApplyDongle(modes);
 			dongleDirty = false;
 			lastDongleModes = modes;
@@ -766,7 +814,6 @@ public partial class MainWindow : Window, IComponentConnector
 		{
 			deviceGate.Release();
 			Busy(value: false);
-			DongleApplyButton.IsEnabled = dongleSupported;
 		}
 	}
 
@@ -780,13 +827,14 @@ public partial class MainWindow : Window, IComponentConnector
 			{
 				lightingDirty = true;
 				editorRevision++;
+				UpdateActionState();
 			}
 		}
 	}
 
 	private async void ApplyLighting(object sender, RoutedEventArgs e)
 	{
-		if (busy || !connected)
+		if (busy || !connected || !lightingDirty)
 		{
 			return;
 		}
@@ -797,14 +845,21 @@ public partial class MainWindow : Window, IComponentConnector
 		await deviceGate.WaitAsync();
 		try
 		{
-			using MouseDevice d = await MouseDevice.Connect();
+			using MouseDevice d = await ConnectForEditor();
+			await EnsureSameProfile(d);
 			if (d.Spec.Mid != currentSpec.Mid)
 			{
 				throw new IOException("Подключена другая модель мыши.");
 			}
 			await d.ApplyLighting(mode, brightness, speed);
 			lightingDirty = false;
-			StatusText.Text = L("Подсветка записана и подтверждена мышью.", "Lighting saved and verified by the mouse.");
+			if (lastRead != null)
+			{
+				lastRead.LedMode = mode;
+				lastRead.LedBrightness = brightness;
+				lastRead.LedSpeed = speed;
+			}
+			SetStatus(L("Подсветка сохранена в мыши.", "Lighting saved to the mouse."), "Positive");
 		}
 		catch (Exception ex)
 		{
@@ -834,7 +889,7 @@ public partial class MainWindow : Window, IComponentConnector
 			{
 				registryKey.DeleteValue("SharkDesk-RS3-Ultra", throwOnMissingValue: false);
 			}
-			StatusText.Text = L("Настройка автозапуска сохранена.", "Startup preference saved.");
+			SetStatus(L("Настройка автозапуска сохранена.", "Startup preference saved."), "Positive");
 		}
 		catch (Exception ex)
 		{
@@ -860,6 +915,7 @@ public partial class MainWindow : Window, IComponentConnector
 
 	private void OpenOfficialTool(object sender, RoutedEventArgs e)
 	{
+		if (busy) return;
 		try
 		{
 			if (!File.Exists("C:\\Program Files (x86)\\ATTACK  SHARK MOUSE HUB\\ATTACK  SHARK MOUSE HUB\\ATTACK  SHARK MOUSE HUB.exe"))
@@ -868,12 +924,17 @@ public partial class MainWindow : Window, IComponentConnector
 			}
 			monitorPaused = true;
 			officialHandoff = true;
-			UpdateBattery(failed: true);
 			Process.Start(new ProcessStartInfo("C:\\Program Files (x86)\\ATTACK  SHARK MOUSE HUB\\ATTACK  SHARK MOUSE HUB\\ATTACK  SHARK MOUSE HUB.exe")
 			{
 				UseShellExecute = true
 			});
-			StatusText.Text = L("Официальный HUB открыт. После его закрытия подключение восстановится автоматически.", "Official HUB opened. Connection will resume automatically after it closes.");
+			hubIsOpen = true;
+			connected = false;
+			dongleSupported = false;
+			buttonSnapshot = null;
+			UpdateBattery(failed: true);
+			UpdateActionState();
+			SetStatus(L("Закрой HUB, чтобы вернуться к настройке мыши.", "Close HUB to return to your mouse settings."), "Caution");
 		}
 		catch (Exception ex)
 		{
@@ -899,6 +960,14 @@ public partial class MainWindow : Window, IComponentConnector
 	{
 		StatusText.Text = ErrorText(ex);
 		StatusText.ToolTip = ex.Message;
+		StatusText.SetResourceReference(TextBlock.ForegroundProperty, "Caution");
+	}
+
+	private void SetStatus(string message, string tone = "Muted")
+	{
+		StatusText.Text = message;
+		StatusText.ToolTip = message;
+		StatusText.SetResourceReference(TextBlock.ForegroundProperty, tone);
 	}
 
 	public MainWindow()
@@ -944,6 +1013,20 @@ public partial class MainWindow : Window, IComponentConnector
 		}
 		SetTheme();
 		InitExtras();
+		Closing += (_, e) =>
+		{
+			if (busy)
+			{
+				e.Cancel = true;
+				return;
+			}
+			if ((HasMouseEdits || dongleDirty) && MessageBox.Show(this,
+				L("Закрыть SharkDesk и сбросить несохранённые правки?", "Close SharkDesk and discard unsaved changes?"),
+				"SharkDesk", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+			{
+				e.Cancel = true;
+			}
+		};
 		SourceInitialized += (object? _, EventArgs _) =>
 		{
 			SetTitleBar();
@@ -974,7 +1057,9 @@ public partial class MainWindow : Window, IComponentConnector
 				RefreshDpiEditor();
 			}
 		}
-		StatusText.Text = L("Есть изменения", "Unsaved changes");
+		if (!busy && connected)
+			SetStatus(L("Примени правки кнопкой или Ctrl+S.", "Apply your changes with the button or Ctrl+S."));
+		UpdateActionState();
 	}
 
 	private void Fill(MouseSettings s)
@@ -1002,9 +1087,10 @@ public partial class MainWindow : Window, IComponentConnector
 
 	private MouseSettings Collect()
 	{
+		ValidateDpiEditor();
 		if (!int.TryParse(DebounceBox.Text, out var result))
 		{
-			throw new ArgumentException(L("Введи задержку клика целым числом.", "Enter click debounce as a whole number."));
+			throw new ArgumentException(L("Введи задержку клика целым числом от 0 до 15 мс.", "Enter a whole click debounce value from 0 to 15 ms."));
 		}
 		int[] array = new int[6];
 		for (int i = 0; i < 6; i++)
@@ -1035,31 +1121,45 @@ public partial class MainWindow : Window, IComponentConnector
 	private void Busy(bool value)
 	{
 		busy = value;
-		ReadButton.IsEnabled = !value;
-		ApplyButton.IsEnabled = !value && connected;
-		LightingApplyButton.IsEnabled = !value && connected;
-		DongleReadButton.IsEnabled = !value;
-		DongleApplyButton.IsEnabled = !value && dongleSupported;
 		SensorPage.IsEnabled = !value;
 		ProfilesPage.IsEnabled = !value;
 		DonglePage.IsEnabled = !value;
+		UpdateActionState();
+		UpdateConnection();
+	}
+
+	private void UpdateActionState()
+	{
+		bool available = !busy && !hubIsOpen;
+		ReadButton.IsEnabled = available;
+		ApplyButton.IsEnabled = available && connected && HasMouseEdits;
+		LightingApplyButton.IsEnabled = available && connected && lightingDirty;
+		DongleReadButton.IsEnabled = available;
+		DongleApplyButton.IsEnabled = available && dongleSupported && dongleDirty;
+		ButtonsNav.IsEnabled = available;
+		OfficialHubButton.IsEnabled = available;
+		PendingText.Text = HasMouseEdits ? L("Есть несохранённые изменения", "Unsaved changes") : "";
+		PendingText.Visibility = HasMouseEdits ? Visibility.Visible : Visibility.Collapsed;
+		RefreshOnboardProfileActions();
 	}
 
 	private async void ReadDevice(object sender, RoutedEventArgs e)
 	{
-		if (busy || ((mouseDirty || lightingDirty || (lastRead != null && !SameEditor(lastRead))) && MessageBox.Show(L("Перечитать мышь и заменить изменения в редакторе?", "Read the mouse and replace changes in the editor?"), "SharkDesk", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes))
+		if (busy || !ConfirmReplaceMouseEdits())
 		{
 			return;
 		}
 		monitorPaused = false;
 		Busy(value: true);
-		StatusText.Text = L("Подключаюсь и читаю настройки…", "Connecting and reading settings…");
+		SetStatus(L("Читаю настройки мыши…", "Reading mouse settings…"));
 		await deviceGate.WaitAsync();
 		try
 		{
-			using MouseDevice d = await MouseDevice.Connect();
+			using MouseDevice d = await ConnectForEditor();
 			MouseSettings mouseSettings = await d.ReadSettings();
 			buttonSnapshot = await d.ReadButtons();
+			mouseSettings.Buttons = buttonSnapshot;
+			pendingProfileButtons = null;
 			maxRate = mouseSettings.MaxRate;
 			lastRead = mouseSettings;
 			Fill(mouseSettings);
@@ -1067,15 +1167,14 @@ public partial class MainWindow : Window, IComponentConnector
 			mouseDirty = false;
 			lightingDirty = false;
 			editorRevision++;
-			ConnectionLabel.Text = "●  " + (d.IsReceiver ? L("2.4 ГГц · приёмник", "2.4 GHz · receiver") : L("USB · кабель", "USB · cable"));
+			latestIsReceiver = d.IsReceiver;
 			DeviceSummary.Text = $"{mouseSettings.Dpi[mouseSettings.Active]:N0} DPI   /   {mouseSettings.Polling:N0} " + L("Гц", "Hz") + $"   /   LOD {LodBox.SelectedItem}";
 			SyncDeviceExtras(mouseSettings);
-			StatusText.Text = L("Настройки прочитаны из мыши. Можно редактировать.", "Settings read from the mouse. Ready to edit.");
+			SetStatus(L("Настройки прочитаны.", "Settings read."), "Positive");
 		}
 		catch (Exception ex)
 		{
 			connected = false;
-			ConnectionLabel.Text = L("○  Нет связи", "○  No connection");
 			ShowError(ex);
 		}
 		finally
@@ -1085,16 +1184,17 @@ public partial class MainWindow : Window, IComponentConnector
 		}
 	}
 
-	private bool SameEditor(MouseSettings s)
+	private bool ConfirmReplaceMouseEdits()
 	{
-		try
-		{
-			return SettingsKey(Collect()) == SettingsKey(s);
-		}
-		catch
-		{
-			return false;
-		}
+		return !HasMouseEdits || MessageBox.Show(this,
+			L("Заменить несохранённые изменения в редакторе?", "Replace unsaved changes in the editor?"),
+			"SharkDesk", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+	}
+
+	private async Task EnsureSameProfile(MouseDevice device)
+	{
+		if (lastRead?.OnboardProfile is int profile && await device.ReadOnboardProfile() != profile)
+			throw new IOException(L("Активный профиль мыши изменился. Нажми «Считать с мыши» перед записью.", "The active mouse profile changed. Read the mouse before applying."));
 	}
 
 	private static string SettingsKey(MouseSettings s)
@@ -1104,7 +1204,7 @@ public partial class MainWindow : Window, IComponentConnector
 
 	private async void ApplyDevice(object sender, RoutedEventArgs e)
 	{
-		if (busy)
+		if (busy || !connected || !HasMouseEdits)
 		{
 			return;
 		}
@@ -1112,6 +1212,7 @@ public partial class MainWindow : Window, IComponentConnector
 		try
 		{
 			target = Collect();
+			target.Buttons = pendingProfileButtons;
 		}
 		catch (Exception ex)
 		{
@@ -1119,30 +1220,39 @@ public partial class MainWindow : Window, IComponentConnector
 			return;
 		}
 		Busy(value: true);
-		StatusText.Text = L("Записываю изменённые параметры и проверяю ответ…", "Writing changed settings and verifying the response…");
+		SetStatus(L("Записываю настройки…", "Writing settings…"));
 		await deviceGate.WaitAsync();
+		bool writeStarted = false;
 		try
 		{
-			using MouseDevice d = await MouseDevice.Connect();
-			await d.Apply(target);
-			await d.ApplyLighting(target.LedMode, target.LedBrightness, target.LedSpeed);
+			using MouseDevice d = await ConnectForEditor();
+			await EnsureSameProfile(d);
+			writeStarted = true;
+			if (mouseDirty) await d.Apply(target);
+			if (lightingDirty) await d.ApplyLighting(target.LedMode, target.LedBrightness, target.LedSpeed);
 			MouseSettings mouseSettings = await d.ReadSettings();
-			if (SettingsKey(mouseSettings) != SettingsKey(target))
+			if (mouseDirty && SettingsKey(mouseSettings) != SettingsKey(target))
 			{
 				throw new IOException("Проверка не совпала. Перечитай настройки мыши.");
 			}
+			if (pendingProfileButtons != null) buttonSnapshot = await d.ReadButtons();
+			pendingProfileButtons = null;
+			mouseSettings.Buttons = buttonSnapshot;
 			lastRead = mouseSettings;
 			Fill(mouseSettings);
-			mouseDirty = false;
+			SyncDeviceExtras(mouseSettings);
+			mouseDirty = lightingDirty = false;
 			editorRevision++;
 			DeviceSummary.Text = $"{mouseSettings.Dpi[mouseSettings.Active]:N0} DPI   /   {mouseSettings.Polling:N0} " + L("Гц", "Hz") + $"   /   LOD {LodBox.SelectedItem}";
-			StatusText.Text = L("Сохранено", "Saved");
+			SetStatus(L("Сохранено в мыши.", "Saved to the mouse."), "Positive");
 		}
 		catch (Exception ex2)
 		{
 			connected = false;
-			ConnectionLabel.Text = L("○  Перечитай устройство", "○  Read the device again");
-			StatusText.Text = ErrorText(ex2) + L(" Часть изменений могла сохраниться.", " Some changes may have been saved.");
+			nextMouseRead = DateTimeOffset.MinValue;
+			ShowError(ex2);
+			if (writeStarted)
+				StatusText.Text += L(" Часть изменений могла сохраниться.", " Some changes may have been saved.");
 		}
 		finally
 		{
@@ -1180,8 +1290,8 @@ public partial class MainWindow : Window, IComponentConnector
 		Button[] array = new Button[5] { SensorNav, ProfilesNav, AboutNav, DongleNav, SettingsNav };
 		for (int i = 0; i < array.Length; i++)
 		{
-			array[i].SetResourceReference(Control.BackgroundProperty, (i == currentPage) ? "Accent" : "SidebarBg");
-			array[i].SetResourceReference(Control.ForegroundProperty, (i == currentPage) ? "OnAccent" : "TextColor");
+			array[i].SetResourceReference(Control.BackgroundProperty, i == currentPage ? "AccentSoft" : "SidebarBg");
+			array[i].FontWeight = i == currentPage ? FontWeights.SemiBold : FontWeights.Normal;
 		}
 	}
 
@@ -1195,7 +1305,7 @@ public partial class MainWindow : Window, IComponentConnector
 		}
 		catch (IOException)
 		{
-			StatusText.Text = "Тема переключена, но её не удалось сохранить.";
+			SetStatus(L("Не удалось сохранить тему.", "Could not save the theme."), "Caution");
 		}
 	}
 
@@ -1207,6 +1317,9 @@ public partial class MainWindow : Window, IComponentConnector
 		{
 			Resources[array2[i]] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(array[i]));
 		}
+		Resources["AccentSoft"] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(darkTheme ? "#303C5C" : "#E7ECFF"));
+		Resources["Positive"] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(darkTheme ? "#8BDBB1" : "#177653"));
+		Resources["Caution"] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(darkTheme ? "#F7BE91" : "#9B4D23"));
 		ThemeButton.Content = (darkTheme ? L("Светлая тема", "Light theme") : L("Тёмная тема", "Dark theme"));
 		UpdateNav();
 		SetTitleBar();
@@ -1232,6 +1345,7 @@ public partial class MainWindow : Window, IComponentConnector
 
 	private void ShowProfiles(object sender, RoutedEventArgs e)
 	{
+		RefreshProfiles();
 		Page(1);
 	}
 
@@ -1242,10 +1356,37 @@ public partial class MainWindow : Window, IComponentConnector
 
 	private void RefreshProfiles()
 	{
-		ProfilesList.ItemsSource = (Directory.Exists(profileDir) ? Directory.GetFiles(profileDir, "*.json").Select(System.IO.Path.GetFileNameWithoutExtension).ToArray() : Array.Empty<string>());
-		if (ProfilesList.Items.Count > 0)
+		string? selected = ProfilesList.SelectedItem as string;
+		var names = Directory.Exists(profileDir)
+			? Directory.GetFiles(profileDir, "*.json").Select(System.IO.Path.GetFileNameWithoutExtension).OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase).ToArray()
+			: Array.Empty<string>();
+		ProfilesList.ItemsSource = names;
+		ProfilesList.SelectedIndex = names.Length == 0 ? -1 : Math.Max(0, Array.IndexOf(names, selected));
+		ProfileSelectionChanged(ProfilesList, null);
+	}
+
+	private void ProfileSelectionChanged(object sender, SelectionChangedEventArgs? e)
+	{
+		LoadProfileButton.IsEnabled = false;
+		ProfilePreview.ToolTip = null;
+		ProfilesList.IsEnabled = ProfilesList.Items.Count != 0;
+		if (ProfilesList.SelectedItem is not string name)
 		{
-			ProfilesList.SelectedIndex = 0;
+			ProfilePreview.Text = L("Сохрани текущие настройки или импортируй файл.", "Save your current settings or import a file.");
+			return;
+		}
+
+		try
+		{
+			var profile = ReadProfile(System.IO.Path.Combine(profileDir, name + ".json"));
+			ProfilePreview.Text = $"{profile.Dpi[profile.Active]:N0} DPI  /  {profile.Polling:N0} {L("Гц", "Hz")}  /  {L("Ступеней", "Stages")}: {profile.Count}";
+			LoadProfileButton.IsEnabled = true;
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or JsonException)
+		{
+			ProfilePreview.Text = L("Этот профиль не удалось прочитать. Выбери другой.", "This profile could not be read. Select another.");
+			ProfilePreview.ToolTip = ex.Message;
+			return;
 		}
 	}
 
@@ -1272,7 +1413,7 @@ public partial class MainWindow : Window, IComponentConnector
 				File.WriteAllText(path, JsonSerializer.Serialize(value, Json));
 				RefreshProfiles();
 				ProfilesList.SelectedItem = text;
-				StatusText.Text = L("Профиль сохранён на компьютере.", "Profile saved on this computer.");
+				SetStatus(L("Профиль сохранён на компьютере.", "Profile saved on this computer."), "Positive");
 			}
 		}
 		catch (Exception ex)
@@ -1301,18 +1442,28 @@ public partial class MainWindow : Window, IComponentConnector
 			{
 				throw new ArgumentException(L("Сначала выбери профиль.", "Select a profile first."));
 			}
-			Fill(ReadProfile(System.IO.Path.Combine(profileDir, text + ".json")));
-			FillProfileLighting(ReadProfile(System.IO.Path.Combine(profileDir, text + ".json")));
-			mouseDirty = true;
-			editorRevision++;
-			ProfileName.Text = text;
-			StatusText.Text = L("Профиль загружен в редактор. Нажми «Применить к мыши» для записи.", "Profile loaded into the editor. Click Apply to mouse to write it.");
-			Page(0);
+			LoadProfileIntoEditor(System.IO.Path.Combine(profileDir, text + ".json"));
 		}
 		catch (Exception ex)
 		{
 			ShowError(ex);
 		}
+	}
+
+	private void LoadProfileIntoEditor(string path)
+	{
+		MouseSettings profile = ReadProfile(path);
+		if (!ConfirmReplaceMouseEdits()) return;
+
+		pendingProfileButtons = profile.Buttons;
+		Fill(profile);
+		FillProfileLighting(profile);
+		mouseDirty = true;
+		editorRevision++;
+		ProfileName.Text = System.IO.Path.GetFileNameWithoutExtension(path);
+		SetStatus(L("Профиль загружен. Проверь настройки перед записью.", "Profile loaded. Review the settings before applying."));
+		Page(0);
+		UpdateActionState();
 	}
 
 	private void ExportProfile(object sender, RoutedEventArgs e)
@@ -1328,7 +1479,7 @@ public partial class MainWindow : Window, IComponentConnector
 			if (saveFileDialog.ShowDialog() == true)
 			{
 				File.WriteAllText(saveFileDialog.FileName, JsonSerializer.Serialize(value, Json));
-				StatusText.Text = L("Профиль экспортирован.", "Profile exported.");
+				SetStatus(L("Настройки экспортированы в файл.", "Settings exported to a file."), "Positive");
 			}
 		}
 		catch (Exception ex)
@@ -1347,13 +1498,7 @@ public partial class MainWindow : Window, IComponentConnector
 			};
 			if (openFileDialog.ShowDialog() == true)
 			{
-				Fill(ReadProfile(openFileDialog.FileName));
-				FillProfileLighting(ReadProfile(openFileDialog.FileName));
-				mouseDirty = true;
-				editorRevision++;
-				ProfileName.Text = System.IO.Path.GetFileNameWithoutExtension(openFileDialog.FileName);
-				StatusText.Text = L("Профиль импортирован в редактор. Можно сохранить или применить.", "Profile imported into the editor. Save or apply it when ready.");
-				Page(0);
+				LoadProfileIntoEditor(openFileDialog.FileName);
 			}
 		}
 		catch (Exception ex)

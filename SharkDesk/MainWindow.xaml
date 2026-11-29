@@ -11,6 +11,18 @@
       <SolidColorBrush x:Key="ButtonBg" Color="#E9EDF3" />
       <SolidColorBrush x:Key="Accent" Color="#5262D8" />
       <SolidColorBrush x:Key="OnAccent" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="AccentSoft" Color="#E7ECFF" />
+      <SolidColorBrush x:Key="Positive" Color="#177653" />
+      <SolidColorBrush x:Key="Caution" Color="#9B4D23" />
+      <Style x:Key="ControlFocus" TargetType="Control">
+        <Setter Property="Template">
+          <Setter.Value>
+            <ControlTemplate>
+              <Border BorderBrush="{DynamicResource Accent}" BorderThickness="2" CornerRadius="8" Margin="-3" IsHitTestVisible="False" />
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Style>
       <Style x:Key="{x:Type TextBlock}" TargetType="{x:Type TextBlock}">
         <Setter Property="TextWrapping" Value="Wrap" />
       </Style>
@@ -19,16 +31,21 @@
         <Setter Property="Background" Value="{DynamicResource ButtonBg}" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Padding" Value="16,10" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource ControlFocus}" />
         <Setter Property="FrameworkElement.Cursor" Value="Hand" />
         <Setter Property="Template">
           <Setter.Value>
             <ControlTemplate TargetType="{x:Type Button}">
               <Border Name="B" Background="{TemplateBinding Control.Background}" CornerRadius="7" Padding="{TemplateBinding Control.Padding}">
-                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" RecognizesAccessKey="True" />
               </Border>
               <ControlTemplate.Triggers>
                 <Trigger Property="UIElement.IsMouseOver" Value="True">
                   <Setter TargetName="B" Property="UIElement.Opacity" Value="0.8" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                  <Setter TargetName="B" Property="Opacity" Value="0.65" />
                 </Trigger>
                 <Trigger Property="IsEnabled" Value="False">
                   <Setter TargetName="B" Property="UIElement.Opacity" Value="0.4" />
@@ -37,6 +54,19 @@
             </ControlTemplate>
           </Setter.Value>
         </Setter>
+      </Style>
+      <Style x:Key="QuietButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+      </Style>
+      <Style x:Key="SecondaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+      </Style>
+      <Style x:Key="NavButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="HorizontalContentAlignment" Value="Left" />
+        <Setter Property="Padding" Value="12,10" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Margin" Value="0,2,0,0" />
       </Style>
       <Style x:Key="{x:Type TextBox}" TargetType="{x:Type TextBox}">
         <Setter Property="Background" Value="{DynamicResource InputBg}" />
@@ -78,6 +108,7 @@
         </Setter>
       </Style>
       <Style x:Key="{x:Type ComboBox}" TargetType="{x:Type ComboBox}">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource ControlFocus}" />
         <Setter Property="Padding" Value="12,9" />
         <Setter Property="Foreground" Value="{DynamicResource TextColor}" />
         <Setter Property="Background" Value="{DynamicResource InputBg}" />
@@ -109,8 +140,10 @@
             </ControlTemplate>
           </Setter.Value>
         </Setter>
+        <Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger></Style.Triggers>
       </Style>
       <Style x:Key="{x:Type CheckBox}" TargetType="{x:Type CheckBox}">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource ControlFocus}" />
         <Setter Property="Foreground" Value="{DynamicResource TextColor}" />
         <Setter Property="FrameworkElement.Cursor" Value="Hand" />
         <Setter Property="Margin" Value="0,10" />
@@ -137,6 +170,7 @@
             </ControlTemplate>
           </Setter.Value>
         </Setter>
+        <Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger></Style.Triggers>
       </Style>
       <Style x:Key="{x:Type RadioButton}" TargetType="{x:Type RadioButton}">
         <Setter Property="Foreground" Value="{DynamicResource TextColor}" />
@@ -226,6 +260,7 @@
         </Setter>
       </Style>
       <Style TargetType="Slider">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource ControlFocus}" />
         <Setter Property="Minimum" Value="0" />
         <Setter Property="Maximum" Value="1" />
         <Setter Property="Height" Value="28" />
@@ -272,7 +307,7 @@
   </FrameworkElement.Resources>
   <Grid>
     <Grid.ColumnDefinitions>
-      <ColumnDefinition Width="192" />
+      <ColumnDefinition Width="204" />
       <ColumnDefinition Width="*" />
     </Grid.ColumnDefinitions>
     <Border Background="{DynamicResource SidebarBg}" BorderBrush="{DynamicResource LineColor}" BorderThickness="0,0,1,0" Padding="16,25,16,18">
@@ -282,18 +317,21 @@
             <Image Source="Assets/SharkDesk.png" Width="24" Height="24" Margin="0,0,8,0" />
             <TextBlock Text="SharkDesk" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />
           </StackPanel>
-          <Button Name="SensorNav" Content="{DynamicResource S1}" Background="{DynamicResource ButtonBg}" HorizontalContentAlignment="Left" Margin="0,3,0,0" Click="ShowSensor" Padding="10,10" />
-          <Button Name="ProfilesNav" Content="{DynamicResource S2}" HorizontalContentAlignment="Left" Margin="0,3,0,0" Click="ShowProfiles" Padding="10,10" />
-          <Button Name="DongleNav" Content="{DynamicResource S3}" HorizontalContentAlignment="Left" Margin="0,3,0,0" Click="ShowDongle" Padding="10,10" />
-          <Button Name="SettingsNav" Content="{DynamicResource S4}" HorizontalContentAlignment="Left" Margin="0,3,0,0" Click="ShowSettings" Padding="10,10" />
-          <Button Name="AboutNav" Content="{DynamicResource S5}" HorizontalContentAlignment="Left" Click="ShowAbout" Margin="0,3,0,0" Padding="10,10" />
+          <Button Name="SensorNav" Content="{DynamicResource S1}" Style="{StaticResource NavButton}" Click="ShowSensor" />
+          <Button Name="ButtonsNav" Content="{DynamicResource S80}" Style="{StaticResource NavButton}" Click="OpenButtonEditor" />
+          <Button Name="ProfilesNav" Content="{DynamicResource S2}" Style="{StaticResource NavButton}" Click="ShowProfiles" />
+          <Button Name="DongleNav" Content="{DynamicResource S3}" Style="{StaticResource NavButton}" Click="ShowDongle" />
+          <Button Name="SettingsNav" Content="{DynamicResource S4}" Style="{StaticResource NavButton}" Click="ShowSettings" />
+          <Button Name="AboutNav" Content="{DynamicResource S5}" Style="{StaticResource NavButton}" Click="ShowAbout" />
         </StackPanel>
         <StackPanel DockPanel.Dock="Bottom" VerticalAlignment="Bottom">
-          <Button Name="ThemeButton" Content="{DynamicResource S6}" Margin="0,24,0,0" Click="ToggleTheme" />
-          <Border Height="1" Background="{DynamicResource LineColor}" Margin="0,24" />
-          <TextBlock Name="ModelSidebar" Text="ATTACK SHARK" FontWeight="SemiBold" />
-          <TextBlock Name="SensorSidebar" Text="{DynamicResource S7}" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,5,0,14" />
-          <TextBlock Text="RS3 Ultra Edition 0.5.1" Foreground="{DynamicResource Muted}" FontSize="11" />
+          <Border Background="{DynamicResource InputBg}" CornerRadius="9" Padding="12,10" Margin="0,0,0,8">
+            <StackPanel>
+              <TextBlock Name="ModelSidebar" Text="RS3 Ultra" FontWeight="SemiBold" />
+              <TextBlock Name="SensorSidebar" Text="PAW3955" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,3,0,0" />
+            </StackPanel>
+          </Border>
+          <Button Name="ThemeButton" Content="{DynamicResource S6}" Style="{StaticResource QuietButton}" HorizontalContentAlignment="Left" Padding="12,8" Click="ToggleTheme" />
         </StackPanel>
       </DockPanel>
     </Border>
@@ -306,7 +344,7 @@
       <Grid Margin="0,0,0,12">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*" />
-          <ColumnDefinition Width="230" />
+          <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
         <StackPanel>
           <TextBlock Name="PageTitle" Text="{DynamicResource S8}" FontSize="26" FontWeight="SemiBold" />
@@ -319,7 +357,8 @@
             <Path Name="ChargingBolt" Data="M18,2.5 L10.5,10 L16,10 L13.5,16.5 L23.5,7 L18,7" Fill="#FFFFFFFF" Stroke="#159447" StrokeThickness="0.8" Visibility="Collapsed" />
           </Grid>
           <TextBlock Name="BatteryPercent" Text="— %" FontWeight="SemiBold" VerticalAlignment="Center" />
-          <TextBlock Name="ConnectionLabel" Text="{DynamicResource S11}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="14,0,0,0" VerticalAlignment="Center" />
+          <Ellipse Name="ConnectionDot" Width="7" Height="7" Margin="14,0,0,0" Fill="{DynamicResource Muted}" />
+          <TextBlock Name="ConnectionLabel" Text="{DynamicResource S11}" Foreground="{DynamicResource Muted}" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center" />
         </StackPanel>
       </Grid>
       <ScrollViewer Name="MainScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,0">
@@ -332,10 +371,10 @@
                     <StackPanel>
                       <DockPanel Margin="0,0,0,12">
                         <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                          <TextBlock Text="Ступеней" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,0,10,0" />
+                          <TextBlock Text="{DynamicResource S15}" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,0,10,0" />
                           <ComboBox Name="CountBox" SelectionChanged="Edited" MinWidth="60" />
                         </StackPanel>
-                        <TextBlock Text="Ступени DPI" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <TextBlock Text="{DynamicResource S14}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
                       </DockPanel>
                       <UniformGrid Name="DpiPanel" Columns="1" />
                     </StackPanel>
@@ -347,32 +386,32 @@
                       <ColumnDefinition />
                     </Grid.ColumnDefinitions>
                     <StackPanel Margin="0,0,14,0" Grid.Column="0">
-                      <TextBlock Text="Частота опроса" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,0,0,7" />
+                      <TextBlock Text="{DynamicResource S19}" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,0,0,7" />
                       <ComboBox Name="RateBox" SelectionChanged="Edited" />
                     </StackPanel>
                     <StackPanel Margin="0,0,14,0" Grid.Column="1">
-                      <TextBlock Text="Высота отрыва" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,0,0,7" />
+                      <TextBlock Text="{DynamicResource S21}" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,0,0,7" />
                       <ComboBox Name="LodBox" SelectionChanged="Edited" />
                     </StackPanel>
                     <StackPanel Margin="0" Grid.Column="2">
-                      <TextBlock Text="Задержка клика, мс" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,0,0,7" />
+                      <TextBlock Text="{DynamicResource S23}" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,0,0,7" />
                       <TextBox Name="DebounceBox" TextChanged="Edited" Height="40" Padding="10,7" />
                     </StackPanel>
                   </Grid>
                 </StackPanel>
               </TabItem>
-              <TabItem Header="Сенсор">
+              <TabItem Header="{DynamicResource S81}">
                 <StackPanel>
                   <Border Style="{StaticResource Card}">
-                    <StackPanel>
-                      <CheckBox Name="SyncBox" Content="{DynamicResource S25}" Click="Edited" />
-                      <CheckBox Name="AngleBox" Content="{DynamicResource S26}" Click="Edited" />
-                      <CheckBox Name="RippleBox" Content="{DynamicResource S27}" Click="Edited" />
-                      <Grid Margin="0,12,0,0">
-                        <TextBlock Text="Переход в сон" VerticalAlignment="Center" />
-                        <ComboBox Name="SleepBox" HorizontalAlignment="Right" Width="160" SelectionChanged="Edited" />
+                    <UniformGrid Columns="2">
+                      <CheckBox Name="SyncBox" Content="{DynamicResource S25}" Click="Edited" VerticalAlignment="Center" />
+                      <CheckBox Name="AngleBox" Content="{DynamicResource S26}" Click="Edited" VerticalAlignment="Center" />
+                      <CheckBox Name="RippleBox" Content="{DynamicResource S27}" Click="Edited" VerticalAlignment="Center" />
+                      <Grid>
+                        <TextBlock Text="{DynamicResource S28}" VerticalAlignment="Center" />
+                        <ComboBox Name="SleepBox" HorizontalAlignment="Right" Width="136" SelectionChanged="Edited" AutomationProperties.Name="{DynamicResource S28}" />
                       </Grid>
-                    </StackPanel>
+                    </UniformGrid>
                   </Border>
                   <StackPanel Margin="0,14,0,0" x:Name="AdvancedHost" />
                 </StackPanel>
@@ -383,17 +422,24 @@
             <Border Style="{StaticResource Card}">
               <StackPanel>
                 <TextBlock Text="{DynamicResource S29}" FontSize="20" FontWeight="SemiBold" />
-                <TextBlock Text="{DynamicResource S30}" Foreground="{DynamicResource Muted}" Margin="0,12,0,24" />
+                <TextBlock Text="{DynamicResource S30}" Foreground="{DynamicResource Muted}" Margin="0,7,0,16" />
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <ComboBox Name="ProfilesList" AutomationProperties.Name="{DynamicResource S34}" SelectionChanged="ProfileSelectionChanged" />
+                  <Button Name="LoadProfileButton" Grid.Column="1" Content="{DynamicResource S35}" Style="{StaticResource SecondaryButton}" Margin="10,0,0,0" Click="LoadProfile" />
+                </Grid>
+                <TextBlock Name="ProfilePreview" Foreground="{DynamicResource Muted}" FontSize="13" Margin="0,9,0,0" />
+                <Border Height="1" Background="{DynamicResource LineColor}" Margin="0,17,0,14" />
                 <TextBlock Text="{DynamicResource S31}" Style="{StaticResource Label}" />
-                <TextBox Name="ProfileName" Text="{DynamicResource S32}" MaxLength="60" />
-                <Button Content="{DynamicResource S33}" HorizontalAlignment="Left" Margin="0,16,0,24" Click="SaveProfile" />
-                <TextBlock Text="{DynamicResource S34}" Style="{StaticResource Label}" />
-                <ComboBox Name="ProfilesList" />
-                <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
-                  <Button Content="{DynamicResource S35}" Margin="0,0,12,0" Click="LoadProfile" />
-                  <Button Content="{DynamicResource S36}" Margin="0,0,12,0" Click="ExportProfile" />
-                  <Button Content="{DynamicResource S37}" Click="ImportProfile" />
-                </StackPanel>
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <TextBox Name="ProfileName" Text="{DynamicResource S32}" MaxLength="60" AutomationProperties.Name="{DynamicResource S31}" />
+                  <Button Grid.Column="1" Content="{DynamicResource S33}" Margin="10,0,0,0" Click="SaveProfile" />
+                </Grid>
+                <WrapPanel Margin="0,9,0,0">
+                  <Button Content="{DynamicResource S37}" Style="{StaticResource QuietButton}" Padding="4,7" Margin="0,0,15,0" Click="ImportProfile" />
+                  <Button Content="{DynamicResource S36}" Style="{StaticResource QuietButton}" Padding="4,7" Click="ExportProfile" />
+                </WrapPanel>
               </StackPanel>
             </Border>
           </StackPanel>
@@ -451,11 +497,7 @@
               <StackPanel>
                 <TextBlock Text="{DynamicResource S64}" FontSize="20" FontWeight="SemiBold" />
                 <TextBlock Name="VersionsText" Text="{DynamicResource S65}" Foreground="{DynamicResource Muted}" Margin="0,12,0,20" />
-                <WrapPanel>
-                  <Button Content="{DynamicResource S66}" Tag="firmware" Margin="0,0,12,8" Click="OpenOfficialTool" />
-                  <Button Content="{DynamicResource S67}" Tag="pairing" Margin="0,0,12,8" Click="OpenOfficialTool" />
-                  <Button Content="{DynamicResource S68}" Tag="reset" Margin="0,0,0,8" Click="OpenOfficialTool" />
-                </WrapPanel>
+                <Button Name="OfficialHubButton" Content="{DynamicResource S66}" HorizontalAlignment="Left" Click="OpenOfficialTool" />
                 <TextBlock Text="{DynamicResource S69}" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,10,0,0" />
               </StackPanel>
             </Border>
@@ -463,24 +505,26 @@
           <StackPanel Name="AboutPage" Visibility="Collapsed">
             <Border Style="{StaticResource Card}">
               <StackPanel>
-                <TextBlock Text="Если мышь не отвечает" FontSize="20" FontWeight="SemiBold" />
-                <TextBlock Text="Разбуди мышь и проверь кабель или приёмник. Закрой официальный HUB, если он открыт." Foreground="{DynamicResource Muted}" Margin="0,16,0,0" />
-                <TextBlock Text="Подключение восстанавливается автоматически." Foreground="{DynamicResource Muted}" Margin="0,10,0,0" />
+                <TextBlock Text="{DynamicResource S72}" FontSize="20" FontWeight="SemiBold" />
+                <TextBlock Text="{DynamicResource S73}" Foreground="{DynamicResource Muted}" Margin="0,12,0,0" />
+                <TextBlock Text="{DynamicResource S82}" FontSize="16" FontWeight="SemiBold" Margin="0,25,0,0" />
+                <TextBlock Text="{DynamicResource S83}" Foreground="{DynamicResource Muted}" Margin="0,8,0,0" />
               </StackPanel>
             </Border>
           </StackPanel>
         </Grid>
       </ScrollViewer>
-      <Border Grid.Row="2" BorderBrush="{DynamicResource LineColor}" BorderThickness="0,1,0,0" Padding="0,18,0,0" Margin="0,16,0,0">
+      <Border Grid.Row="2" BorderBrush="{DynamicResource LineColor}" BorderThickness="0,1,0,0" Padding="0,13,0,0" Margin="0,12,0,0">
         <Grid>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="Auto" />
-          </Grid.ColumnDefinitions>
-          <TextBlock Name="StatusText" Text="{DynamicResource S77}" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,16,0" FontSize="12" TextWrapping="Wrap" MaxHeight="34" TextTrimming="CharacterEllipsis" />
-          <Button Name="ReadButton" Grid.Column="1" Content="Обновить" Margin="0,0,12,0" Click="ReadDevice" />
-          <Button Name="ApplyButton" Grid.Column="2" Content="Применить" Background="{DynamicResource Accent}" Foreground="{DynamicResource OnAccent}" FontWeight="SemiBold" IsEnabled="False" Click="ApplyDevice" />
+          <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+          <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+            <TextBlock Name="PendingText" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" Visibility="Collapsed" />
+            <TextBlock Name="StatusText" Text="{DynamicResource S77}" Foreground="{DynamicResource Muted}" FontSize="12" MaxHeight="36" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
+          </StackPanel>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button Name="ReadButton" Content="{DynamicResource S78}" Style="{StaticResource QuietButton}" Margin="0,0,8,0" Click="ReadDevice" />
+            <Button Name="ApplyButton" Content="{DynamicResource S79}" Background="{DynamicResource Accent}" Foreground="{DynamicResource OnAccent}" FontWeight="SemiBold" IsEnabled="False" Click="ApplyDevice" />
+          </StackPanel>
         </Grid>
       </Border>
       <StackPanel Visibility="Collapsed">
